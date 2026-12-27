@@ -19,6 +19,10 @@ screen.png
 cw_*.png
 shot*.png
 
+# 本地设计/计划文档（不随源码发布）
+计划书.md
+计划文档.md
+
 # IDE / 系统
 .vscode/
 .idea/
