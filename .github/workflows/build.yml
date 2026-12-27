@@ -1,0 +1,74 @@
+name: Build Portable Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Build frontend
+        run: npm run build
+
+      - name: Build portable exe (embed frontend via custom-protocol)
+        working-directory: src-tauri
+        run: cargo build --release --features custom-protocol
+
+      - name: Prepare release asset
+        shell: pwsh
+        run: |
+          $version = "${{ github.ref_name }}"
+          if ($version -eq "refs/heads/main" -or $version -eq "") { $version = "dev" }
+          Copy-Item "src-tauri/target/release/convenient-web.exe" "ConvenientWeb-$version-portable.exe"
+          Get-Item "ConvenientWeb-$version-portable.exe" | Select-Object Name, Length
+
+      # SignPath Foundation integration point (later):
+      # Upload the unsigned exe via actions/upload-artifact@v4, then submit a
+      # signing request with signpath/github-action-submit-signing-request and
+      # attach the signed result instead. Requires an OSI license (MIT/LICENSE),
+      # MFA, a Code signing policy section in README, and manual approval per release.
+
+      - name: Upload unsigned artifact
+        id: upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: convenient-web-portable
+          path: ConvenientWeb-*-portable.exe
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: pwsh
+        run: |
+          $asset = (Get-ChildItem "ConvenientWeb-*-portable.exe").Name
+          gh release create "${{ github.ref_name }}" $asset `
+            --title "ConvenientWeb ${{ github.ref_name }}" `
+            --notes "Portable Windows build of ConvenientWeb. Download the .exe and double-click to run; config.json is created next to the exe."
