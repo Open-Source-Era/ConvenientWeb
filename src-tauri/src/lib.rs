@@ -167,6 +167,33 @@ fn normalize_url(u: &str) -> String {
     }
 }
 
+#[cfg(windows)]
+fn open_url_shell(u: &str) -> Result<(), String> {
+    use windows::core::{HSTRING, PCWSTR};
+    use windows::Win32::UI::Shell::ShellExecuteW;
+    use windows::Win32::UI::WindowsAndMessaging::SHOW_WINDOW_CMD;
+
+    let file = HSTRING::from(u);
+    let op = HSTRING::from("open");
+    // ShellExecuteW 直接交给系统关联程序打开，不经过 cmd，
+    // 因此 URL 中的 & ? = % 空格等字符都不会被当作命令语法解析。
+    let res = unsafe {
+        ShellExecuteW(
+            None,
+            &op,
+            &file,
+            PCWSTR::null(),
+            PCWSTR::null(),
+            SHOW_WINDOW_CMD(5), // SW_SHOW
+        )
+    };
+    if (res.0 as isize) > 32 {
+        Ok(())
+    } else {
+        Err(format!("打开链接失败（错误码 {}）", res.0 as isize))
+    }
+}
+
 #[tauri::command]
 fn open_urls(browser: Option<String>, urls: Vec<String>) -> Result<(), String> {
     let urls: Vec<String> = urls.iter().map(|u| normalize_url(u)).filter(|u| !u.is_empty()).collect();
@@ -174,21 +201,24 @@ fn open_urls(browser: Option<String>, urls: Vec<String>) -> Result<(), String> {
 
     let exe = match browser {
         Some(b) if !b.trim().is_empty() => b.trim().to_string(),
-        _ => default_browser_exe().map(|(_, p)| p).unwrap_or_default(),
+        _ => String::new(),
     };
 
     if !exe.is_empty() && std::path::Path::new(&exe).exists() {
+        // 显式指定了浏览器：直接以 argv 传参，不经过 shell，& 安全
         std::process::Command::new(&exe)
             .args(&urls)
             .spawn()
             .map_err(|e| format!("启动浏览器失败: {}", e))?;
     } else {
+        // 交给系统默认关联程序打开（ShellExecuteW），避免 cmd 拆分 & 参数
         #[cfg(windows)]
         for u in &urls {
-            std::process::Command::new("cmd")
-                .args(["/C", "start", "", u])
-                .spawn()
-                .map_err(|e| format!("打开链接失败: {}", e))?;
+            open_url_shell(u)?;
+        }
+        #[cfg(not(windows))]
+        for u in &urls {
+            let _ = u;
         }
     }
     Ok(())
